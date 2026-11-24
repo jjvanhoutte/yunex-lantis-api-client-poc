@@ -1,6 +1,7 @@
 ### Downloading counts from Yunex
 
 Dependency: Streamlit
+Language: Dutch
 
 Install the project and start the downloader UI:
 

@@ -28,7 +28,7 @@ location, or enter a device ID manually. Add known locations to
 is downloaded unchanged and previewed in the app. Graphing and later dm27b
 conversion are separate from the API client.
 
-### Verkeersstromen en grafiek
+### Traffic flows and chart
 
 The app builds a junction-style, directed graph from the latest download and/or
 previously saved CSV files uploaded in the app. `Code_Herkomst` and

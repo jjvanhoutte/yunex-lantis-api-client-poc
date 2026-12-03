@@ -8,8 +8,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from verkeerstellingen_yunex.api import YunexAPIError, download_counts
-from verkeerstellingen_yunex.charts import (
+from api import YunexAPIError, download_counts
+from charts import (
     COUNT_COLUMNS,
     DAY_FILTERS,
     DESTINATION_COLUMNS,
@@ -30,7 +30,7 @@ from verkeerstellingen_yunex.charts import (
     observation_timestamps,
     read_count_csv,
 )
-from verkeerstellingen_yunex.maps import (
+from maps import (
     BACKGROUND_LAYERS,
     COLOR_MODES,
     CONTRAST_MODES,

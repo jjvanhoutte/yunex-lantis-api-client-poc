@@ -39,7 +39,7 @@ from maps import (
 )
 
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "data" / "yunex_devices.csv"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "yunex_devices.csv"
 ALL_LOCATIONS = "Alle locaties"
 ALL_MEET_LOCATIONS = "Alle meetlocaties"
 MANUAL_LOCATION = "Voer een device-ID in"

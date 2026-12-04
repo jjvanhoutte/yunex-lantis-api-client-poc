@@ -8,8 +8,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from verkeerstellingen_yunex.api import CLIENT_ID, YunexAPIError, download_counts
-from verkeerstellingen_yunex.charts import (
+from api import YunexAPIError, download_counts
+from charts import (
     COUNT_COLUMNS,
     DAY_FILTERS,
     DERIVED_COUNT_COLUMNS,
@@ -43,7 +43,7 @@ from verkeerstellingen_yunex.charts import (
     read_count_csv,
     weighted_count_values,
 )
-from verkeerstellingen_yunex.maps import (
+from maps import (
     BACKGROUND_LAYERS,
     COLOR_MODES,
     CONTRAST_MODES,
@@ -51,8 +51,7 @@ from verkeerstellingen_yunex.maps import (
     movement_map,
 )
 
-
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "data" / "yunex_devices.csv"
+CATALOG_PATH = CATALOG_PATH = Path(__file__).resolve().parents[2] / "src/yunex-lantis-api-client-poc/yunex_devices.csv"
 ALL_LOCATIONS = "Alle locaties"
 ALL_MEET_LOCATIONS = "Alle meetlocaties"
 MANUAL_LOCATION = "Voer een device-ID in"

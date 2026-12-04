@@ -33,14 +33,16 @@ def _request_bytes(request: Request, operation: str) -> bytes:
         raise YunexAPIError(f"{operation} mislukt: {error.reason}") from error
 
 
-def get_access_token(client_secret: str) -> str:
+def get_access_token(client_secret: str, client_id: str = CLIENT_ID) -> str:
     if not client_secret.strip():
         raise ValueError("Vul het Yunex-clientgeheim in.")
+    if not client_id.strip():
+        raise ValueError("Vul de Yunex API client-ID in.")
 
     body = urlencode(
         {
             "grant_type": "client_credentials",
-            "client_id": CLIENT_ID,
+            "client_id": client_id.strip(),
             "client_secret": client_secret,
         }
     ).encode("utf-8")
@@ -81,6 +83,7 @@ def download_counts(
     start: datetime,
     end: datetime,
     device_id: str | None = None,
+    client_id: str = CLIENT_ID,
 ) -> bytes:
     """Fetch raw Yunex CSV bytes for a UTC-normalized time range."""
     start_value = _utc_isoformat(start, "Begintijd")
@@ -88,7 +91,7 @@ def download_counts(
     if start_value >= end_value:
         raise ValueError("De einddatum en -tijd moeten na de begintijd liggen.")
 
-    token = get_access_token(client_secret)
+    token = get_access_token(client_secret, client_id)
     parameters = {"from": start_value, "to": end_value}
     if device_id and device_id.strip():
         parameters["deviceId"] = device_id.strip()

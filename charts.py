@@ -47,6 +47,98 @@ COUNT_COLUMNS = (
     "Voetganger",
     "Trams",
 )
+COUNT_COLUMN_EXCLUSIONS = (
+    "code",
+    "location",
+    "locatie",
+    "meetpunt",
+    "device",
+    "station",
+    "site",
+    "coordinate",
+    "coordinaten",
+    "latitude",
+    "longitude",
+    "openlr",
+    "weather",
+    "weer",
+    "temperature",
+    "temperatuur",
+    "rain",
+    "precipitation",
+    "wind",
+    "humidity",
+    "qc",
+    "quality",
+    "kwaliteit",
+    "validity",
+    "validiteit",
+    "date",
+    "datum",
+    "time",
+    "tijd",
+    "timestamp",
+    "datetime",
+    "phenomenon",
+    "start",
+    "end",
+    "speed",
+    "snelheid",
+    "velocity",
+    "v85",
+    "direction",
+    "richting",
+    "id",
+    "status",
+    "unit",
+    "eenheid",
+)
+VEHICLE_CLASS_ALIASES = {
+    "fiets": ("fiets", "fietsen", "bicycle", "bicycles", "bike", "bikes"),
+    "motorfiets": (
+        "motorfiets",
+        "motorfietsen",
+        "motorcycle",
+        "motorcycles",
+        "motorbike",
+        "motorbikes",
+    ),
+    "step": ("step", "steps", "e_step", "elektrische_step"),
+    "voetganger": ("voetganger", "voetgangers", "pedestrian", "pedestrians"),
+    "auto": ("auto", "autos", "personenwagen", "personenwagens", "car", "cars"),
+    "bestelwagen": ("bestelwagen", "bestelwagens", "van", "vans"),
+    "lichte_vracht": (
+        "lichte_vracht",
+        "light_truck",
+        "light_trucks",
+        "light_goods_vehicle",
+    ),
+    "zware_vracht": (
+        "zware_vracht",
+        "heavy_truck",
+        "heavy_trucks",
+        "heavy_goods_vehicle",
+    ),
+    "bus": ("bus", "bussen", "busse", "buses"),
+    "tram": ("tram", "trams"),
+}
+DERIVED_COUNT_COMPONENTS = {
+    "tweewieler": {"fiets": 1.0, "motorfiets": 1.0, "step": 1.0},
+    "zachte_weggebruiker": {
+        "fiets": 1.0,
+        "step": 1.0,
+        "voetganger": 1.0,
+    },
+    "lichte_voertuigen": {
+        "motorfiets": 1.0,
+        "auto": 1.0,
+        "bestelwagen": 1.0,
+    },
+    "vracht": {"lichte_vracht": 1.0, "zware_vracht": 1.0},
+    "zware_voertuigen": {"vracht": 1.0, "bus": 1.0, "tram": 1.0},
+    "PAE25": {"lichte_voertuigen": 1.0, "zware_voertuigen": 2.5},
+}
+DERIVED_COUNT_COLUMNS = tuple(DERIVED_COUNT_COMPONENTS)
 DATETIME_COLUMNS = (
     "phenomenon_time_start",
     "timestamp",
@@ -82,6 +174,8 @@ LOCATION_COLUMNS = (
     "location_id",
     "location",
 )
+BICYCLE_USAGE_COLUMNS = ("Fiets", "Fietsen", "Bicycle", "Bike")
+AUTO_USAGE_COLUMNS = ("Auto", "Autos", "Personenwagen", "Personenwagens", "Car")
 ORIGIN_COORDINATE_COLUMNS = (
     "Coordinaten_Herkomst",
     "origin_coordinates",
@@ -108,6 +202,313 @@ def detect_column(columns: list[str], candidates: tuple[str, ...]) -> str | None
         if match is not None:
             return match
     return None
+
+
+def add_derived_count_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """Add vehicle-class totals only when every required input is available."""
+    result = frame.copy()
+    normalized_columns = {
+        _normalized_column_name(str(column)): str(column)
+        for column in result.columns
+    }
+    class_columns: dict[str, str] = {}
+    for vehicle_class, aliases in VEHICLE_CLASS_ALIASES.items():
+        for alias in aliases:
+            source_column = normalized_columns.get(_normalized_column_name(alias))
+            if (
+                source_column is not None
+                and pd.to_numeric(
+                    result[source_column], errors="coerce"
+                ).notna().any()
+            ):
+                class_columns[vehicle_class] = source_column
+                break
+
+    for target, components in DERIVED_COUNT_COMPONENTS.items():
+        source_columns = [
+            (class_columns.get(source), weight)
+            for source, weight in components.items()
+        ]
+        if any(source_column is None for source_column, _ in source_columns):
+            continue
+        result[target] = pd.concat(
+            [
+                pd.to_numeric(result[source_column], errors="coerce") * weight
+                for source_column, weight in source_columns
+                if source_column is not None
+            ],
+            axis=1,
+        ).sum(axis=1, min_count=len(source_columns))
+        class_columns[target] = target
+    return result
+
+
+def count_column_options(frame: pd.DataFrame) -> list[str]:
+    """Return numeric count fields, excluding identifiers, metadata, and speeds."""
+    eligible = []
+    for column in frame.columns:
+        normalized = _normalized_column_name(str(column))
+        if normalized.endswith("id") or any(
+            excluded in normalized
+            for excluded in COUNT_COLUMN_EXCLUSIONS
+            if excluded != "id"
+        ):
+            continue
+        if pd.to_numeric(frame[column], errors="coerce").notna().any():
+            eligible.append(str(column))
+    preferred = [
+        candidate
+        for alias in COUNT_COLUMNS
+        if (candidate := detect_column(eligible, (alias,))) is not None
+    ]
+    return list(dict.fromkeys([*preferred, *eligible]))
+
+
+def default_count_composition(
+    frame: pd.DataFrame,
+    value_column: str,
+) -> pd.DataFrame:
+    """Build editable source-column weights for the selected count field."""
+    source_columns = [
+        column
+        for column in count_column_options(frame)
+        if column not in DERIVED_COUNT_COLUMNS
+    ]
+    default_weights: dict[str, float] = {}
+
+    def add_component(vehicle_class: str, weight: float) -> None:
+        nested_components = DERIVED_COUNT_COMPONENTS.get(vehicle_class)
+        if nested_components is not None:
+            for source_class, source_weight in nested_components.items():
+                add_component(source_class, weight * source_weight)
+            return
+
+        source_column = detect_column(
+            source_columns,
+            VEHICLE_CLASS_ALIASES.get(vehicle_class, ()),
+        )
+        if source_column is not None:
+            default_weights[source_column] = (
+                default_weights.get(source_column, 0.0) + weight
+            )
+
+    if value_column in DERIVED_COUNT_COMPONENTS:
+        add_component(value_column, 1.0)
+    elif value_column in source_columns:
+        default_weights[value_column] = 1.0
+
+    return pd.DataFrame(
+        {
+            "Weggebruiker": source_columns,
+            "Inbegrepen": [column in default_weights for column in source_columns],
+            "Weging": [default_weights.get(column, 1.0) for column in source_columns],
+        }
+    )
+
+
+def weighted_count_values(
+    frame: pd.DataFrame,
+    composition: pd.DataFrame,
+) -> pd.Series:
+    """Combine the included source count columns using their configured weights."""
+    included = composition.loc[composition["Inbegrepen"].fillna(False).astype(bool)]
+    if included.empty:
+        raise ValueError("Selecteer minstens één waardenkolom om mee te tellen.")
+
+    weighted_columns = []
+    for column, raw_weight in included[["Weggebruiker", "Weging"]].itertuples(
+        index=False,
+        name=None,
+    ):
+        source_column = str(column)
+        weight_value = pd.to_numeric(
+            pd.Series([raw_weight]),
+            errors="coerce",
+        ).iloc[0]
+        if (
+            source_column not in frame.columns
+            or pd.isna(weight_value)
+            or not math.isfinite(float(weight_value))
+            or weight_value < 0
+        ):
+            raise ValueError("Controleer de gekozen waardenkolommen en wegingen.")
+        if weight_value == 0:
+            weighted_columns.append(pd.Series(0.0, index=frame.index))
+            continue
+        weighted_columns.append(
+            pd.to_numeric(frame[source_column], errors="coerce")
+            * float(weight_value)
+        )
+
+    return pd.concat(weighted_columns, axis=1).sum(
+        axis=1,
+        min_count=len(weighted_columns),
+    )
+
+
+def count_composition_has_custom_inclusions(
+    composition: pd.DataFrame,
+    default_composition: pd.DataFrame,
+) -> bool:
+    """Return whether included fields differ from the selected value's defaults."""
+
+    def included_columns(frame: pd.DataFrame) -> set[str]:
+        included = frame["Inbegrepen"].fillna(False).astype(bool)
+        return set(frame.loc[included, "Weggebruiker"].astype(str))
+
+    return included_columns(composition) != included_columns(default_composition)
+
+
+def included_count_composition_summary(composition: pd.DataFrame) -> str:
+    """Describe included source fields with their configured weights."""
+    included = []
+    for column, raw_weight in composition.loc[
+        composition["Inbegrepen"].fillna(False).astype(bool),
+        ["Weggebruiker", "Weging"],
+    ].itertuples(index=False, name=None):
+        weight = pd.to_numeric(pd.Series([raw_weight]), errors="coerce").iloc[0]
+        weight_label = (
+            f"{float(weight):g}".replace(".", ",")
+            if pd.notna(weight)
+            else "ongeldig"
+        )
+        included.append(f"{column} × {weight_label}")
+    return ", ".join(included) or "geen"
+
+
+def excluded_count_composition_summary(composition: pd.DataFrame) -> str:
+    """Describe source fields that are excluded from the configured composition."""
+    excluded = composition.loc[
+        ~composition["Inbegrepen"].fillna(False).astype(bool),
+        "Weggebruiker",
+    ].astype(str)
+    return f"Niet inbegrepen: {', '.join(excluded) or 'geen'}"
+
+
+def movement_usage_columns(columns: list[str]) -> tuple[str | None, str | None]:
+    """Find bicycle and car counts, using Licht as the fallback car category."""
+    bicycle_column = detect_column(columns, BICYCLE_USAGE_COLUMNS)
+    auto_column = detect_column(columns, AUTO_USAGE_COLUMNS)
+    if auto_column is None:
+        auto_column = detect_column(columns, ("Licht",))
+    return bicycle_column, auto_column
+
+
+def movement_usage_pairs(
+    frame: pd.DataFrame,
+    *,
+    origin_column: str,
+    destination_column: str,
+    count_column: str,
+) -> set[tuple[str, str]]:
+    """Return movements with a positive count for a given road-user class."""
+    origins = frame[origin_column].astype("string").str.strip()
+    destinations = frame[destination_column].astype("string").str.strip()
+    counts = pd.to_numeric(frame[count_column], errors="coerce")
+    valid = (
+        origins.notna()
+        & origins.ne("")
+        & destinations.notna()
+        & destinations.ne("")
+        & counts.gt(0)
+    )
+    return set(zip(origins.loc[valid], destinations.loc[valid]))
+
+
+def filter_movement_totals_by_usage(
+    totals: pd.DataFrame,
+    *usage_pairs: set[tuple[str, str]],
+) -> pd.DataFrame:
+    """Keep movements present in every selected road-user class."""
+    if not usage_pairs:
+        return totals
+
+    included_pairs = usage_pairs[0].copy()
+    for pairs in usage_pairs[1:]:
+        included_pairs.intersection_update(pairs)
+    movement_index = pd.MultiIndex.from_frame(
+        totals[["origin", "destination"]]
+    )
+    return totals.loc[movement_index.isin(included_pairs)].copy()
+
+
+def graph_filter_summary(
+    *,
+    meet_location: str,
+    date_range: tuple[date, date] | None,
+    day_filter: str,
+    selected_weekdays: tuple[int, ...],
+    hour_range: tuple[int, int] | None,
+    usage_filters: tuple[str, ...] = (),
+) -> str:
+    """Format the selected location, time, and road-user filters for chart titles."""
+    if date_range is None:
+        dates = "niet beschikbaar"
+    else:
+        start_date, end_date = date_range
+        dates = start_date.strftime("%d-%m-%Y")
+        if end_date != start_date:
+            dates += f" t/m {end_date.strftime('%d-%m-%Y')}"
+
+    if day_filter == "Specifieke weekdagen":
+        selected_days = [
+            WEEKDAYS[index]
+            for index in selected_weekdays
+            if 0 <= index < len(WEEKDAYS)
+        ]
+        days = ", ".join(selected_days) if selected_days else "geen geselecteerd"
+    else:
+        days = day_filter
+
+    hours = (
+        f"{hour_range[0]:02d}:00–{hour_range[1]:02d}:00"
+        if hour_range is not None
+        else "niet beschikbaar"
+    )
+    road_users = " + ".join(usage_filters) if usage_filters else "alle"
+    return (
+        f"Meetlocatie: {meet_location} · Datums: {dates} · Dagen: {days} · "
+        f"Uurbereik: {hours} · Bewegingen op: {road_users}"
+    )
+
+
+def movement_selection_options(
+    frame: pd.DataFrame,
+    *,
+    origin_column: str,
+    destination_column: str,
+    count_column: str,
+) -> tuple[list[str], list[str]]:
+    """Return all movement labels and the labels with positive filtered counts."""
+    origins = frame[origin_column].astype("string").str.strip()
+    destinations = frame[destination_column].astype("string").str.strip()
+    counts = pd.to_numeric(frame[count_column], errors="coerce")
+    valid = (
+        origins.notna()
+        & origins.ne("")
+        & destinations.notna()
+        & destinations.ne("")
+        & counts.notna()
+        & counts.ge(0)
+    )
+    movements = pd.DataFrame(
+        {
+            "origin": origins.loc[valid],
+            "destination": destinations.loc[valid],
+            "count": counts.loc[valid],
+        }
+    )
+    totals = movements.groupby(["origin", "destination"], sort=True)["count"].sum()
+    options = [
+        f"{origin} → {destination}"
+        for origin, destination in totals.index
+    ]
+    selected = [
+        f"{origin} → {destination}"
+        for (origin, destination), total in totals.items()
+        if total > 0
+    ]
+    return options, selected
 
 
 def _parse_datetime_values(values: pd.Series) -> pd.Series:
@@ -292,7 +693,9 @@ def hourly_profile_option(
     movement_mode: str,
     day_mode: str,
     value_column: str,
+    chart_subtitle: str = "",
     hour_range: tuple[int, int] | None = None,
+    selected_movements: tuple[str, ...] | list[str] | None = None,
 ) -> dict[str, object]:
     """Build a line chart of hourly counts by day/movement or day profile."""
     if movement_mode not in LINE_MOVEMENT_MODES:
@@ -304,6 +707,7 @@ def hourly_profile_option(
     destinations = frame[destination_column].astype("string").str.strip()
     counts = pd.to_numeric(frame[count_column], errors="coerce")
     selected_times = timestamps.reindex(frame.index)
+    movement_labels = origins + " → " + destinations
     valid = (
         origins.notna()
         & origins.ne("")
@@ -313,6 +717,8 @@ def hourly_profile_option(
         & counts.ge(0)
         & selected_times.notna()
     )
+    if selected_movements is not None:
+        valid &= movement_labels.isin(selected_movements)
     observations = pd.DataFrame(
         {
             "date": selected_times.loc[valid].dt.date,
@@ -386,10 +792,13 @@ def hourly_profile_option(
         profile[series_names] = profile[series_names].round(1)
 
     chart_title = f"{value_column} per uur"
+    chart_subtext = f"{movement_mode} · {day_mode}"
+    if chart_subtitle:
+        chart_subtext = f"{chart_subtext}\n{chart_subtitle}"
     return {
         "title": {
             "text": chart_title,
-            "subtext": f"{movement_mode} · {day_mode}",
+            "subtext": chart_subtext,
             "left": "center",
         },
         "tooltip": {"trigger": "axis", "axisPointer": {"type": "line"}},
@@ -568,6 +977,8 @@ def junction_graph_option(
     *,
     value_column: str,
     positions: dict[str, tuple[float, float]],
+    chart_title: str | None = None,
+    chart_subtitle: str = "",
 ) -> dict[str, object]:
     """Build a junction-like directed graph with weighted movement connections."""
     node_names = sorted(
@@ -614,7 +1025,11 @@ def junction_graph_option(
         for row in totals.itertuples(index=False)
     ]
     return {
-        "title": {"text": f"{value_column} per beweging", "left": "center"},
+        "title": {
+            "text": chart_title or f"{value_column} per beweging",
+            "subtext": chart_subtitle,
+            "left": "center",
+        },
         "tooltip": {"trigger": "item", "formatter": "{b}: {c}"},
         "series": [
             {

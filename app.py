@@ -55,7 +55,7 @@ from maps import (
     movement_map,
 )
 
-CATALOG_PATH = CATALOG_PATH = Path(__file__).resolve().parents[2] / "src/yunex-lantis-api-client-poc/yunex_devices.csv"
+CATALOG_PATH = Path(__file__).resolve().parent / "yunex_devices.csv"
 ALL_LOCATIONS = "Alle locaties"
 ALL_MEET_LOCATIONS = "Alle meetlocaties"
 MANUAL_LOCATION = "Voer een device-ID in"
@@ -134,6 +134,12 @@ def run_app() -> None:
 
     try:
         locations = load_device_catalog(CATALOG_PATH)
+    except FileNotFoundError:
+        locations = []
+        st.warning(
+            "De Yunex-locatielijst ontbreekt. Je kunt Alle locaties gebruiken"
+            " of zelf een device-ID invoeren."
+        )
     except (OSError, ValueError) as error:
         st.error(f"De Yunex-locatielijst kon niet worden geladen: {error}")
         return

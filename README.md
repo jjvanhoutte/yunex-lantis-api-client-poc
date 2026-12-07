@@ -26,8 +26,10 @@ environment variable.
 The API information currently available does not include a device-discovery
 endpoint. Select **All locations** to omit `deviceId`, choose a configured
 location, or enter a device ID manually. Add known locations to
-`data/yunex_devices.csv` using `location_name,device_id` columns. The response
-is downloaded unchanged and previewed in the app. Graphing and later dm27b
+`yunex_devices.csv` in the repository root using `location_name,device_id`
+columns; the catalog is optional, and the app remains usable with **All
+locations** or a manually entered device ID when it is absent. The response is
+downloaded unchanged and previewed in the app. Graphing and later dm27b
 conversion are separate from the API client.
 
 ### Traffic flows and chart
